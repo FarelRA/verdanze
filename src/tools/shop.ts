@@ -118,7 +118,7 @@ export function registerShopTools(): void {
         'Follow up with get_shop_info or get_shop_products. Needs a signed-in session.',
       inputSchema: {
         query: z.string().min(1).describe('Shop name or keyword, e.g. "logitech"'),
-        limit: limitArg(20, 10, 'shops'),
+        limit: limitArg(10,  'shops'),
       },
       outputSchema: {
         query: z.string(),
@@ -287,7 +287,7 @@ export function registerShopTools(): void {
       inputSchema: {
         shopId: numericId('Numeric shop ID (from search_products or search_shops)'),
         page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
-        limit: limitArg(60, 20, 'results to show from the page'),
+        limit: limitArg(20,  'results to show from the page'),
         sort: z
           .enum(['popular', 'newest', 'top_sales', 'price_low', 'price_high'])
           .default('popular')

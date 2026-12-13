@@ -74,7 +74,7 @@ export function registerGetCoins(): void {
         num(amount.buyer_all);
       const histEntry = historyPayload ? gqlEntry<any>(historyPayload) : undefined;
       const history: any[] = histEntry?.data?.MidasGetDepositHistory?.content ?? [];
-      const transactions = history.slice(0, 10).map((t) => {
+      const transactions = history.map((t) => {
         const rawDate = t.date ?? t.time ?? t.createdAt ?? t.timestamp;
         const unix = typeof rawDate === 'number' ? rawDate : /^\d+$/.test(str(rawDate)) ? Number(rawDate) : undefined;
         return {

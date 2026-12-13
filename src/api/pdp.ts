@@ -244,7 +244,7 @@ function assembleShipping(secondary: Record<string, any> | undefined): PdpShippi
               : undefined,
           } as any
         : undefined,
-    ungrouped_channel_infos: channels.slice(0, 3).map((c: any) => ({
+    ungrouped_channel_infos: channels.map((c: any) => ({
       name: str(c.name),
       channel_delivery_info: { edt_text: str(c.edtText ?? c.estimate) || null },
     })),

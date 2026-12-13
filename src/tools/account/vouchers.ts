@@ -106,7 +106,7 @@ export function registerGetMyVouchers(): void {
       description:
         'Vouchers saved in your voucher wallet: benefit, where it applies, minimum spend, expiry, and the voucher code to use at checkout.',
       inputSchema: {
-        limit: limitArg(50, 20, 'vouchers'),
+        limit: limitArg(20,  'vouchers'),
       },
       outputSchema: {
         vouchers: z.array(

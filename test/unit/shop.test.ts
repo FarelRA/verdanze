@@ -95,7 +95,8 @@ test('formatShop: vacation, extra badges, response without time, long about text
   assert.ok(text.includes('[Star+, Verified]'));
   assert.ok(text.includes('💬 Chat response: 50%\n'));
   assert.ok(text.includes('🏖 On vacation'));
-  assert.ok(text.includes('(About text truncated here.)'));
+  assert.ok(!text.includes('truncated here'));
+  assert.ok(text.split('word').length - 1 >= 200, 'the long about text renders in full');
 });
 
 test('formatShopResult: response rate without a time, blank shopname falls back', () => {

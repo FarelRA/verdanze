@@ -119,7 +119,7 @@ export function registerDiscoverTools(): void {
           .enum(['recommended', 'top_sales', 'newest', 'price_low', 'price_high'])
           .default('recommended')
           .describe("Sort order (default: recommended, Tokopedia's own ranking for the category)"),
-        limit: limitArg(60, 20, 'products'),
+        limit: limitArg(20,  'products'),
         page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
       },
       outputSchema: {
@@ -152,7 +152,7 @@ export function registerDiscoverTools(): void {
           .describe(
             "similar: related products from any shop (default). same_shop: the seller's other products",
           ),
-        limit: limitArg(48, 20, 'products'),
+        limit: limitArg(20,  'products'),
       },
       outputSchema: {
         kind: z.enum(['similar', 'same_shop']),

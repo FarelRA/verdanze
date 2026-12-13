@@ -114,7 +114,7 @@ test('formatOrderDetail: timeline, payment and totals, never the address or phon
   assert.ok(out.includes('Pesanan selesai'));
 });
 
-test('formatOrderDetail: distinct subtotal and tracking overflow note', () => {
+test('formatOrderDetail: distinct subtotal and every tracking event', () => {
   const text = formatOrderDetail({
     orderId: 'ord-42',
     status: 'Berhasil',
@@ -131,7 +131,8 @@ test('formatOrderDetail: distinct subtotal and tracking overflow note', () => {
     })),
   });
   assert.ok(text.includes('Subtotal: Rp9.000'));
-  assert.ok(text.includes('and 2 more tracking events'));
+  assert.ok(text.includes('Event 7'), 'the eighth tracking event is shown, not clipped');
+  assert.ok(!text.includes('more tracking events'));
 });
 
 test('voucherBenefit: fixed, percentage with cap, and coin cashback', () => {

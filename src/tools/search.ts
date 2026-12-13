@@ -124,7 +124,7 @@ export function registerSearchTools(): void {
       inputSchema: {
         query: z.string().min(1).describe('The search query, e.g. "laptop gaming", "sepatu nike"'),
         page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
-        limit: limitArg(60, 20, 'results to show from the page'),
+        limit: limitArg(20,  'results to show from the page'),
         sort: z
           .enum(['relevance', 'newest', 'top_sales', 'price_low', 'price_high'])
           .default('relevance')

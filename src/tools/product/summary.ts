@@ -7,7 +7,6 @@ import {
   asText,
   formatCount,
   formatPrice,
-  truncate,
 } from '../../utils/format.js';
 import { voucherPrice } from './pricing.js';
 import { sellerLines, shippingLines, specLines } from './sections.js';
@@ -47,6 +46,7 @@ export const productShape = {
   shipsFrom: z.string().nullable(),
   shippingFee: z.number().nullable().describe('Lowest shipping fee to the saved address'),
   freeShipping: z.boolean(),
+  description: z.string().nullable(),
 };
 
 /** The facts of a listing, normalised: what the text is rendered from and compare_products reads. */
@@ -92,6 +92,7 @@ export function summarizeProduct(data: NonNullable<PdpResponse['data']>): Produc
     shipsFrom: asText(data.product_shipping?.shipping_fee_info?.ship_from_location),
     shippingFee: fee ? (amount(fee.single_value) ?? amount(fee.range_min)) : null,
     freeShipping: Boolean(item.is_free_shipping),
+    description: asText(item.description)?.replace(/\n+/g, ' ').trim() || null,
   };
 }
 
@@ -139,12 +140,8 @@ export function formatProduct(data: NonNullable<PdpResponse['data']>, p: Product
       `🎚 ${item.models.length} variants. Use get_product_variants for per-variant prices.`,
     );
   }
-  if (item.description) {
-    const description = item.description.replace(/\n+/g, ' ').trim();
-    lines.push('', '📝 **Description:**', truncate(description, 400));
-    if (description.length > 400) {
-      lines.push('(Description truncated here. Read the full text on the product page.)');
-    }
+  if (p.description) {
+    lines.push('', '📝 **Description:**', p.description);
   }
   lines.push('', `🔗 ${p.url}`);
   return lines.join('\n');

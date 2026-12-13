@@ -1,4 +1,4 @@
-import { formatCount, formatPrice, truncate } from '../../utils/format.js';
+import { formatCount, formatPrice } from '../../utils/format.js';
 import { CONDITION_LABEL } from './summary.js';
 import type { ProductSummary } from './summary.js';
 
@@ -6,7 +6,7 @@ export function formatComparison(products: ProductSummary[]): string {
   const money = (p: ProductSummary, n: number | null): string =>
     n === null ? 'n/a' : formatPrice(n * 100000, p.currency);
   const rows: Array<[string, (p: ProductSummary) => string]> = [
-    ['Product', (p) => truncate(p.title, 60).replaceAll('|', '/')],
+    ['Product', (p) => p.title.replaceAll('|', '/')],
     ['Price', (p) => money(p, p.price) + (p.priceMax === null ? '' : ` to ${money(p, p.priceMax)}`)],
     ['With shop voucher', (p) => money(p, p.priceWithVoucher)],
     [

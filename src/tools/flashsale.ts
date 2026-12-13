@@ -98,7 +98,7 @@ export function registerFlashSaleTools(): void {
         "Show Tokopedia's current deals listing: the deals with " +
         'deal price, original price, discount, and product URLs. ' +
         'A higher `limit` takes longer, because deals load as the page scrolls.',
-      inputSchema: { limit: limitArg(60, 20, 'deals to list') },
+      inputSchema: { limit: limitArg(20,  'deals to list') },
       outputSchema: {
         session: z
           .object({

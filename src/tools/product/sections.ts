@@ -7,13 +7,11 @@ import { priceText } from './pricing.js';
  * Real spec rows only. Tokopedia mixes in synthetic rows (stock labels) with a
  * null id, and fills blank specs with "-".
  */
-export function specLines(attrs: PdpAttribute[] | null | undefined, max = 12): string[] {
+export function specLines(attrs: PdpAttribute[] | null | undefined): string[] {
   const real = (attrs ?? []).filter(
     (a) => a.id !== null && a.id !== undefined && a.value && a.value.trim() !== '-',
   );
-  const lines = real.slice(0, max).map((a) => `  • ${a.name}: ${a.value}`);
-  if (real.length > max) lines.push(`  • … and ${real.length - max} more specs on the product page`);
-  return lines;
+  return real.map((a) => `  • ${a.name}: ${a.value}`);
 }
 
 export function shippingLines(ship: PdpShipping | null | undefined, currency: string): string[] {
@@ -35,7 +33,7 @@ export function shippingLines(ship: PdpShipping | null | undefined, currency: st
     lines.push(`  🚚 Free shipping on orders over ${formatPrice(min.single_value, currency)}`);
   }
 
-  for (const ch of (ship.ungrouped_channel_infos ?? []).slice(0, 3)) {
+  for (const ch of ship.ungrouped_channel_infos ?? []) {
     const edt = ch.channel_delivery_info?.edt_text;
     if (edt) lines.push(`  🕒 ${ch.name}: ${edt}`);
   }

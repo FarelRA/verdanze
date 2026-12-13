@@ -86,14 +86,13 @@ export function resolveShopDomain(shopId: string): string {
 export const numericId = (description: string) =>
   z.string().regex(/^\d+$/, 'must be a numeric ID').describe(description);
 
-export const limitArg = (max: number, fallback: number, noun: string) =>
+export const limitArg = (fallback: number, noun: string) =>
   z
     .number()
     .int()
     .min(1)
-    .max(max)
     .default(fallback)
-    .describe(`Max ${noun}, 1-${max} (default: ${fallback})`);
+    .describe(`${noun} to show (default: ${fallback})`);
 
 export const productArgs = {
   shopId: numericId('Numeric shop ID (from search_products)').optional(),

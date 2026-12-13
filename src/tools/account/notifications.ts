@@ -10,7 +10,7 @@ import { clickTextElement, exactly } from '../../browser/buttons.js';
 import { waitForCollected } from '../../browser/capture.js';
 import type { Page } from 'playwright-core';
 import { BASE_URL } from '../../browser/config.js';
-import { formatDateTime, truncate } from '../../utils/format.js';
+import { formatDateTime } from '../../utils/format.js';
 import { limitArg, defineTool, ACCOUNT_READ } from '../shared.js';
 
 const str = (v: unknown): string => (v === undefined || v === null ? '' : String(v));
@@ -111,7 +111,7 @@ export function formatNotification(n: NormalizedNotification, index: number): st
   const when = n.unix ? formatDateTime(n.unix) : (n.dateText ?? '');
   const order = n.orderId ? ` | order \`${n.orderId}\`` : '';
   const link = n.orderId ? ` | 🔗 ${BASE_URL}/order-list` : '';
-  return `${index}. ${n.title ? `**${n.title}**` : ''}${when ? ` (${when})` : ''}${order}${link}\n   ${truncate(n.body, 240)}`;
+  return `${index}. ${n.title ? `**${n.title}**` : ''}${when ? ` (${when})` : ''}${order}${link}\n   ${n.body}`;
 }
 
 const TAB_LABELS: Record<string, string> = {
@@ -131,7 +131,7 @@ export function registerGetNotifications(): void {
           .enum(['order', 'promotion', 'tokopedia'])
           .default('order')
           .describe('Notification tab (default: order)'),
-        limit: limitArg(20, 10, 'notifications'),
+        limit: limitArg(10,  'notifications'),
       },
       outputSchema: {
         category: z.string(),

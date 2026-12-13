@@ -7,7 +7,7 @@ import {
 import { clickTextElement, exactly } from '../../browser/buttons.js';
 import { waitForCollected } from '../../browser/capture.js';
 import type { CollectedResponse } from '../../browser/capture.js';
-import { formatPrice, truncate } from '../../utils/format.js';
+import { formatPrice } from '../../utils/format.js';
 import { CURRENCY } from '../../browser/config.js';
 import { amount } from '../../utils/format.js';
 import { limitArg, defineTool, ACCOUNT_READ } from '../shared.js';
@@ -159,7 +159,7 @@ export const orderSummary = (o: NormalizedOrder) => ({
 /** "Name (variant) × 2 · Rp10.000" */
 export function orderItemText(it: NormalizedItem): string {
   return (
-    `${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
+    `${it.name}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
     (it.priceRaw ? ` · ${formatPrice(it.priceRaw, CURRENCY)}` : '')
   );
 }
@@ -204,7 +204,7 @@ export function registerGetOrders(): void {
           .enum(['all', 'to_ship', 'to_receive', 'completed', 'cancelled'])
           .default('all')
           .describe('Which purchase tab to read (default: all)'),
-        limit: limitArg(30, 10, 'orders'),
+        limit: limitArg(10,  'orders'),
       },
       outputSchema: {
         status: z.string(),

@@ -22,7 +22,8 @@ test('tool flows over a fake browser, through the daemon', { timeout: 180000 }, 
     assert.equal(detail.isError, undefined, JSON.stringify(detail));
     assert.equal(detail.structuredContent.title, 'Mouse Wireless');
     assert.equal(detail.structuredContent.location, 'Jakarta');
-    assert.ok(detail.content[0].text.includes('truncated here'));
+    assert.ok(!detail.content[0].text.includes('truncated here'));
+    assert.ok(detail.structuredContent.description.length > 400, 'full description in structured output');
 
     const variants = await client.toolsCall('get_product_variants', { url: PDP_URL });
     assert.equal(variants.isError, undefined, JSON.stringify(variants));

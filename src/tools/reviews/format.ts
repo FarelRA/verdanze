@@ -1,11 +1,10 @@
 import type { Rating, RatingSummary } from '../../api/types/reviews.js';
-import { formatCount, truncate } from '../../utils/format.js';
+import { formatCount } from '../../utils/format.js';
 
 /** Tokopedia's desktop product page shows this many reviews per page. */
 export const REVIEWS_PER_PAGE = 6;
 
 /** Each page is a click and a round trip; keep the call inside client timeouts. */
-export const MAX_PAGE = 10;
 
 export const REVIEW_FILTERS = ['all', '5', '4', '3', '2', '1', 'with_comments', 'with_media'] as const;
 
@@ -40,8 +39,8 @@ export function formatReview(r: Rating, index: number): string {
 
   const lines = [`${index}. ${meta.join(' | ')}`];
   const comment = (r.comment ?? '').replace(/\s+/g, ' ').trim();
-  lines.push(`   ${comment ? truncate(comment, 350) : '(no written comment)'}`);
+  lines.push(`   ${comment ? comment : '(no written comment)'}`);
   const reply = r.ItemRatingReply?.comment?.replace(/\s+/g, ' ').trim();
-  if (reply) lines.push(`   ↳ Seller: ${truncate(reply, 200)}`);
+  if (reply) lines.push(`   ↳ Seller: ${reply}`);
   return lines.join('\n');
 }

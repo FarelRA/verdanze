@@ -1,6 +1,6 @@
 import type { SearchUser, ShopBase } from '../../api/types/shop.js';
 import { BASE_URL } from '../../browser/config.js';
-import { formatCount, truncate } from '../../utils/format.js';
+import { formatCount } from '../../utils/format.js';
 
 /** "2h", "3 days": Tokopedia reports response time in seconds. */
 export function formatDuration(seconds: number): string {
@@ -48,8 +48,7 @@ export function formatShop(s: ShopBase, now: number = Date.now()): string {
   ];
   const desc = s.description?.replace(/\s+/g, ' ').trim();
   if (desc) {
-    lines.push('', '📝 **About:**', truncate(desc, 400));
-    if (desc.length > 400) lines.push('(About text truncated here.)');
+    lines.push('', '📝 **About:**', desc);
   }
   lines.push(
     '',

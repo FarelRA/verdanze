@@ -236,11 +236,11 @@ test('priceText and voucherPrice: ranges and absent-voucher cases', () => {
   );
 });
 
-test('specLines: overflow past the cap is reported', () => {
+test('specLines: every real spec row is listed, uncapped', () => {
   const attrs = Array.from({ length: 13 }, (_, i) => ({ name: `S${i}`, value: 'v', id: i + 1 }));
   const lines = specLines(attrs);
   assert.equal(lines.length, 13);
-  assert.ok(lines.at(-1)?.includes('and 1 more specs'));
+  assert.ok(lines.at(-1)?.includes('S12: v'));
 });
 
 test('sellerLines: product count joins the stats', () => {
@@ -257,13 +257,14 @@ test('summarizeProduct: sold falls back to historical count, location recorded',
   assert.equal(p.location, 'Jakarta');
 });
 
-test('formatProduct: long descriptions carry a truncation note', () => {
+test('formatProduct: long descriptions render in full, structured too', () => {
   const data = structuredClone(mousePdp);
   data.item.description = 'word '.repeat(120);
-  const text = formatProduct(data, summarizeProduct(data));
-  assert.ok(text.includes('(Description truncated here.'));
-  const short = formatProduct(mousePdp, summarizeProduct(mousePdp));
-  assert.ok(!short.includes('truncated here'));
+  const summary = summarizeProduct(data);
+  const text = formatProduct(data, summary);
+  assert.ok(text.includes('word word word word word word word word word word'));
+  assert.ok(!text.includes('truncated here'));
+  assert.equal(summary.description?.length, 599);
 });
 
 test('summarizeProduct: a bare listing falls back on every optional field', () => {

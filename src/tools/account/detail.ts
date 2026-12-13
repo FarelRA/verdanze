@@ -6,7 +6,7 @@ import {
 } from '../../api/client.js';
 import { waitForCollected } from '../../browser/capture.js';
 import { BASE_URL, CURRENCY } from '../../browser/config.js';
-import { formatDateTime, formatPrice, truncate } from '../../utils/format.js';
+import { formatDateTime, formatPrice } from '../../utils/format.js';
 import { amount } from '../../utils/format.js';
 import { ToolError } from '../../utils/errors.js';
 import { defineTool, ACCOUNT_READ } from '../shared.js';
@@ -129,7 +129,7 @@ export function formatOrderDetail(detail: {
     '📦 **Items:**',
     ...detail.items.map(
       (it) =>
-        `  • ${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
+        `  • ${it.name}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
         (it.priceRaw ? ` · ${formatPrice(it.priceRaw, CURRENCY)}` : '') +
         (it.shop_id || it.item_id ? ` | 🔗 ${BASE_URL}/product/${it.shop_id}/${it.item_id}` : ''),
     ),
@@ -147,7 +147,7 @@ export function formatOrderDetail(detail: {
     lines.push(
       '',
       '🗓 **Timeline:**',
-      ...steps.slice(0, 12).map((t) => `  ${t.label}: ${t.unix ? formatDateTime(t.unix) : t.at}`),
+      ...steps.map((t) => `  ${t.label}: ${t.unix ? formatDateTime(t.unix) : t.at}`),
     );
   }
 
@@ -155,11 +155,8 @@ export function formatOrderDetail(detail: {
     lines.push('', '🚚 **Shipping:**');
     if (detail.courier) lines.push(`  Courier: ${detail.courier}`);
     for (const n of detail.trackingNumbers) lines.push(`  Tracking no.: ${n}`);
-    for (const ev of detail.trackingEvents.slice(0, 6)) {
+    for (const ev of detail.trackingEvents) {
       lines.push(`  • ${ev.at} · ${ev.description}`);
-    }
-    if (detail.trackingEvents.length > 6) {
-      lines.push(`  … and ${detail.trackingEvents.length - 6} more tracking events (see the order page).`);
     }
   }
   if (detail.rated === false) lines.push('', '⭐ Not rated yet.');

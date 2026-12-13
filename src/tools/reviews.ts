@@ -15,7 +15,6 @@ import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { formatCount } from '../utils/format.js';
 import {
-  MAX_PAGE,
   REVIEW_FILTERS,
   REVIEWS_PER_PAGE,
   formatReview,
@@ -82,9 +81,8 @@ export function registerReviewTools(): void {
           .number()
           .int()
           .min(1)
-          .max(MAX_PAGE)
           .default(1)
-          .describe(`Review page, 1-${MAX_PAGE} (default: 1)`),
+          .describe(`Review page (default: 1)`),
       },
       outputSchema: {
         product: z.object({
@@ -261,7 +259,7 @@ export function registerReviewTools(): void {
             '',
             `⚠️ Only reached page ${loaded.reachedPage} of the ${wantedPage} requested. There are no more reviews.`,
           );
-        } else if (hasNext === true && wantedPage < MAX_PAGE) {
+        } else if (hasNext === true) {
           lines.push('', `📄 Use page=${wantedPage + 1} for more.`);
         }
         lines.push('', `🔗 ${url}`);
