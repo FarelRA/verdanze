@@ -131,17 +131,29 @@ export function registerReviewTools(): void {
             const count = (): number => got.filter(isReviews).length;
             const notes: string[] = [];
             if (!count()) {
-              // The product page itself loaded (its cache is present) but
-              // no reviews ever fired: this product most likely has none.
+              // Lazy reviews sometimes need more scrolling than the
+              // capture window gave them; try harder before settling.
+              for (let attempt = 0; attempt < 4 && !count(); attempt++) {
+                await p.mouse.wheel(0, 1200).catch(() => {});
+                await p.waitForTimeout(2000);
+              }
+            }
+            if (!count()) {
+              // The product page itself loaded but no reviews ever fired:
+              // this product most likely has none (or they would not load).
               // Answer empty with the rating summary when we have it,
               // instead of failing the call.
               const cacheObj = await loadPageCache(p).catch(() => null);
-              if (cacheObj && findBasicInfo(cacheObj)) {
+              const rating = gqlEntry<any>(
+                (await collectedJson<unknown>(got, RATING_API, { timeoutMs: 3000 }).catch(() => undefined)) ?? {},
+              );
+              const meta = await pageMeta(p).catch(() => ({} as Record<string, string | undefined>));
+              const pageLoaded =
+                (cacheObj && findBasicInfo(cacheObj)) ||
+                Boolean(meta['og:title']) ||
+                Boolean(rating?.data?.productrevGetProductRatingAndTopics?.rating);
+              if (pageLoaded) {
                 notes.push('No reviews were loaded for this product (it may have none).');
-                const rating = gqlEntry<any>(
-                  (await collectedJson<unknown>(got, RATING_API, { timeoutMs: 3000 }).catch(() => undefined)) ?? {},
-                );
-                const meta = await pageMeta(p).catch(() => ({} as Record<string, string | undefined>));
                 const rawTitle = (meta['og:title'] ?? '').replace(/\s*\|\s*Tokopedia\s*$/i, '').trim();
                 return { last: undefined, rating, title: rawTitle || undefined, reachedPage: 1, notes };
               }
