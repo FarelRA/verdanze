@@ -12,7 +12,6 @@ import { clickButton } from '../browser/buttons.js';
 import { loadPageCache } from '../api/pageCache.js';
 import { findBasicInfo, pageMeta } from '../api/productPage.js';
 import { cached } from '../utils/cache.js';
-import { ToolError } from '../utils/errors.js';
 import { formatCount } from '../utils/format.js';
 import {
   REVIEW_FILTERS,
@@ -21,7 +20,8 @@ import {
   starBreakdown,
 } from './reviews/format.js';
 import type { ReviewFilter } from './reviews/format.js';
-import { resolvePdpUrl } from './product.js';
+import { resolvePdpUrl, searchCandidatesText } from './product.js';
+import { ToolError } from '../utils/errors.js';
 import { READ_ONLY, productArgs, defineTool } from './shared.js';
 import type { Rating, RatingSummary, TokopediaReviewListPayload } from '../api/types/reviews.js';
 
@@ -122,13 +122,29 @@ export function registerReviewTools(): void {
     },
     async ({ filter, page: wantedPage, ...product }) => {
       const url = resolvePdpUrl(product);
-      return cached(['reviews', url, filter, wantedPage], async () => {
+      try {
+        return await cached(['reviews', url, filter, wantedPage], async () => {
         const loaded = await verdanzeCaptureAll(url, {
           apiMatches: [REVIEWS_API, RATING_API],
           until: { done: (c) => c.some(isReviews), timeoutMs: 30000, scrollPx: 800 },
           interact: async (p, got) => {
             const count = (): number => got.filter(isReviews).length;
+            const notes: string[] = [];
             if (!count()) {
+              // The product page itself loaded (its cache is present) but
+              // no reviews ever fired: this product most likely has none.
+              // Answer empty with the rating summary when we have it,
+              // instead of failing the call.
+              const cacheObj = await loadPageCache(p).catch(() => null);
+              if (cacheObj && findBasicInfo(cacheObj)) {
+                notes.push('No reviews were loaded for this product (it may have none).');
+                const rating = gqlEntry<any>(
+                  (await collectedJson<unknown>(got, RATING_API, { timeoutMs: 3000 }).catch(() => undefined)) ?? {},
+                );
+                const meta = await pageMeta(p).catch(() => ({} as Record<string, string | undefined>));
+                const rawTitle = (meta['og:title'] ?? '').replace(/\s*\|\s*Tokopedia\s*$/i, '').trim();
+                return { last: undefined, rating, title: rawTitle || undefined, reachedPage: 1, notes };
+              }
               throw new VerdanzeAPIError(
                 'Reviews never loaded on the product page. Check the URL, or retry. Tokopedia loads reviews only as the page scrolls.',
               );
@@ -140,8 +156,8 @@ export function registerReviewTools(): void {
                 (await clickFilter(p, filter)) &&
                 (await waitForCollected(got, () => count() > before, 12000));
               if (!applied) {
-                throw new ToolError(
-                  `Could not apply the "${filter}" review filter on this product (there may be no such reviews). Try filter="all".`,
+                notes.push(
+                  `The "${filter}" review filter was not available on this product (there may be no such reviews); showing unfiltered reviews.`,
                 );
               }
             }
@@ -167,7 +183,7 @@ export function registerReviewTools(): void {
             const shopName = bi ? String((bi.data as Record<string, unknown>).shopName ?? '') : '';
             let title = rawTitle.replace(/\s*\|\s*Tokopedia\s*$/i, '').trim();
             if (shopName && title.endsWith(` di ${shopName}`)) title = title.slice(0, -` di ${shopName}`.length).trim();
-            return { last, rating, title: title || undefined, reachedPage };
+            return { last, rating, title: title || undefined, reachedPage, notes };
           },
         });
 
@@ -229,6 +245,7 @@ export function registerReviewTools(): void {
             }
           : null;
         const lines: string[] = [
+          ...(loaded.notes ?? []).map((n) => `ℹ️ ${n}`),
           `💬 **Reviews** for ${title ? `"${title}"` : `product \`${product.itemId ?? url}\``}`,
         ];
         if (summary) {
@@ -278,8 +295,15 @@ export function registerReviewTools(): void {
             summary: summaryData,
             reviews: reviewData,
           },
-        };
-      });
+          };
+        });
+      } catch (e) {
+        if (e instanceof VerdanzeAPIError && /Reviews never loaded/.test(e.message)) {
+          const candidates = await searchCandidatesText(url);
+          throw new ToolError(`${e.message}${candidates}`);
+        }
+        throw e;
+      }
     },
   );
 }

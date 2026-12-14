@@ -28,6 +28,31 @@ export function linesToPreview(lines: CartItem[], selection: CheckoutSelection):
   return selection.map((ref) => matchCartLine(lines, ref));
 }
 
+/**
+ * Like linesToPreview, but per-line failures are collected instead of
+ * aborting: preview what matches and report the rest. A nondeterministic
+ * caller gets a priced subset plus the reasons others were skipped.
+ */
+export function linesToPreviewPartial(
+  lines: CartItem[],
+  selection: CheckoutSelection,
+): { matched: CartItem[]; skipped: Array<{ ref: string; reason: string }> } {
+  if (selection === 'selected') {
+    return { matched: lines.filter((l) => l.checkout), skipped: [] };
+  }
+  const matched: CartItem[] = [];
+  const skipped: Array<{ ref: string; reason: string }> = [];
+  for (const ref of selection) {
+    const label = `${ref.shopId}/${ref.itemId}${ref.modelId ? ` (model_id ${ref.modelId})` : ''}`;
+    try {
+      matched.push(matchCartLine(lines, ref));
+    } catch (e) {
+      skipped.push({ ref: label, reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return { matched, skipped };
+}
+
 /** Lines whose checkbox must be clicked so that exactly `want` is ticked. */
 export const togglesFor = (lines: CartItem[], want: Set<string>): CartItem[] =>
   lines.filter((l) => Boolean(l.checkout) !== want.has(lineKey(l)));

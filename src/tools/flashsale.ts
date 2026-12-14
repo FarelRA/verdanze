@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import {
-  VerdanzeAPIError,
   collectedJson,
   gqlEntry,
   verdanzeCaptureAll,
@@ -144,14 +143,11 @@ export function registerFlashSaleTools(): void {
             items: collectDeals(got),
           }),
         });
-        if (items.length === 0) {
-          throw new VerdanzeAPIError(
-            'No deals loaded. There may be no active deals listing right now. If there is one, retry, since Tokopedia loads deals only as the page scrolls.',
-          );
-        }
-
         const current = sessions.find((s) => s.is_ongoing) ?? sessions[0];
         const lines: string[] = ['⚡ **Tokopedia Deals**'];
+        if (items.length === 0) {
+          lines.push('', 'ℹ️ No deals are loaded right now (there may be no active deals listing).');
+        }
         if (current) {
           lines.push(
             `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatDateTime(current.start_time, false)} to ${formatDateTime(current.end_time, false)} (${TIMEZONE})`,

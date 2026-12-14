@@ -32,7 +32,7 @@ import {
   CHECKOUT_BUTTON,
   assertOffCheckout,
   lineKey,
-  linesToPreview,
+  linesToPreviewPartial,
   restoreSelection,
   toggleLine,
   togglesFor,
@@ -48,7 +48,7 @@ export async function priceSelectedLines(
   page: Page,
   got: CollectedResponse[],
   selection: CheckoutSelection,
-  note: { text: string },
+  note: { text: string; extra?: string },
 ): Promise<CheckoutPreview> {
   const initial = await collectedJson<unknown>(got, 'cart_revamp_v4', {
     timeoutMs: 30000,
@@ -56,7 +56,25 @@ export async function priceSelectedLines(
   });
   const lines = cartLines(cartBlocksFromPayload(gqlEntry<TokopediaCartPayload>(initial)));
   const wasTicked = new Set(lines.filter((l) => l.checkout).map(lineKey));
-  const wanted = linesToPreview(lines, selection);
+  const { matched: wanted, skipped } = linesToPreviewPartial(lines, selection);
+  if (!wanted.length) {
+    note.extra =
+      selection === 'selected'
+        ? `ℹ️ No cart lines are ticked, so nothing was priced. Tick lines in the cart or pass explicit items. Cart lines: ${lines.map((l) => `${l.shopid}/${l.itemid}${l.modelid ? ` (model_id ${l.modelid})` : ''} "${l.name}"${l.checkout ? ' (ticked)' : ''}`).join('; ') || 'cart is empty'}.`
+        : `ℹ️ None of the requested lines are in the cart. Skipped: ${skipped.map((s) => `${s.ref} — ${s.reason}`).join('; ')}`;
+    return {
+      shops: [],
+      breakdown: [],
+      protection: null,
+      coinsUsed: 0,
+      voucher: null,
+      totalPayable: 0,
+      canCheckout: false,
+    };
+  }
+  if (skipped.length) {
+    note.extra = `ℹ️ Skipped lines not in the cart: ${skipped.map((s) => `${s.ref} — ${s.reason}`).join('; ')}`;
+  }
   const want = new Set(wanted.map(lineKey));
   await waitForCartRow(page, wanted[0].name);
 
@@ -89,14 +107,17 @@ export async function priceSelectedLines(
 }
 
 async function previewCheckout(selection: CheckoutSelection) {
-  const note = { text: '' };
+  const note: { text: string; extra?: string } = { text: '' };
   try {
     const preview = await verdanzeCaptureAll(verdanzeUrl('/cart'), {
       apiMatches: ['cart_revamp_v4', 'set_cartlist_checkbox_state', 'marketplace_checkout_page'],
       interact: (page, got) => priceSelectedLines(page, got, selection, note),
     });
     return {
-      text: formatCheckoutPreview(preview, CURRENCY) + (note.text ? `\n${note.text}` : ''),
+      text:
+        formatCheckoutPreview(preview, CURRENCY) +
+        (note.extra ? `\n${note.extra}` : '') +
+        (note.text ? `\n${note.text}` : ''),
       data: {
         ...preview,
         currency: CURRENCY,

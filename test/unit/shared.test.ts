@@ -73,3 +73,20 @@ test('shop domain map: remembered domains resolve, unknown shops throw guidance'
   assert.equal(resolveShopDomain('424242'), 'some-shop');
   assert.throws(() => resolveShopDomain('987654'), /not known yet/);
 });
+
+import { fuzzyMatch, knownShopDomains, normText } from '../../src/tools/shared.js';
+
+test('fuzzyMatch: exact, containment, typo and no-match cases', () => {
+  assert.equal(fuzzyMatch('jakarta selatan', ['DKI Jakarta', 'Jakarta Selatan', 'Bandung']), 'Jakarta Selatan');
+  assert.equal(fuzzyMatch('  JAKARTA   Selatan ', ['Jakarta Selatan']), 'Jakarta Selatan');
+  assert.equal(fuzzyMatch('jakarta', ['DKI Jakarta']), 'DKI Jakarta');
+  assert.equal(fuzzyMatch('jakarata', ['Jakarta']), 'Jakarta', 'small typo still matches');
+  assert.equal(fuzzyMatch('atlantis', ['Jakarta', 'Bandung']), null);
+  assert.equal(fuzzyMatch('', ['Jakarta']), null);
+  assert.equal(normText('  Kota—Jakarta!! '), 'kota jakarta');
+});
+
+test('knownShopDomains: lists remembered shops', () => {
+  rememberShopDomain('555111', 'toko-555');
+  assert.ok(knownShopDomains().some((k) => k.shopId === '555111' && k.domain === 'toko-555'));
+});

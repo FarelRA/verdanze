@@ -71,6 +71,67 @@ export function rememberShopDomain(shopId: number | string, domain: string | nul
   if (slug && Number(shopId) > 0) shopDomains.set(String(shopId), slug);
 }
 
+/** Every shop domain learned so far, for recovery messages. */
+export function knownShopDomains(): Array<{ shopId: string; domain: string }> {
+  return [...shopDomains.entries()].map(([shopId, domain]) => ({ shopId, domain }));
+}
+
+/**
+ * Normalise text for forgiving comparisons by a nondeterministic caller:
+ * lowercase, punctuation to spaces, collapsed whitespace.
+ */
+export function normText(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function editDistance(a: string, b: string): number {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+/**
+ * The candidate closest to `want`: exact normalised match first, then
+ * token containment either way, then small edit distance. Returns the
+ * candidate in its original form, or null when nothing is close.
+ */
+export function fuzzyMatch(want: string, candidates: string[]): string | null {
+  const w = normText(want);
+  if (!w || !candidates.length) return null;
+  const normed = candidates.map((c) => ({ c, n: normText(c) }));
+  const exact = normed.find((x) => x.n === w);
+  if (exact) return exact.c;
+  const wTokens = w.split(' ');
+  const contained = normed.find((x) => {
+    const ct = x.n.split(' ');
+    return wTokens.every((t) => ct.includes(t)) || ct.every((t) => wTokens.includes(t));
+  });
+  if (contained) return contained.c;
+  let best: string | null = null;
+  let bestD = Infinity;
+  for (const { c, n } of normed) {
+    const d = editDistance(w, n);
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return bestD <= Math.max(1, Math.floor(w.length / 5)) ? best : null;
+}
+
 export function resolveShopDomain(shopId: string): string {
   const slug = shopDomains.get(String(shopId));
   if (!slug) {

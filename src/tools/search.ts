@@ -7,12 +7,10 @@ import {
   verdanzeUrl,
 } from '../api/client.js';
 import { cached } from '../utils/cache.js';
-import { ToolError } from '../utils/errors.js';
-import { READ_ONLY, defineTool, limitArg } from './shared.js';
+import { READ_ONLY, defineTool, fuzzyMatch, limitArg } from './shared.js';
 import { searchResultsFromTokopedia } from './search/cards.js';
 import { formatResultList, resultData, searchShape } from './search/format.js';
 import type {
-  SearchResult,
   TokopediaFilterSortPayload,
   TokopediaSearchPayload,
 } from '../api/types/search.js';
@@ -59,55 +57,65 @@ function buildSearchUrl(
  * Resolve human filter values (a location name, a minimum rating) to the
  * page’s own filter parameters by capturing the filters response the
  * search page fires on load. Runs only when such a filter is present.
+ * Unresolvable filters degrade to a note and an unfiltered search rather
+ * than failing the call: a caller that phrased a location differently
+ * still gets results.
  */
 async function resolveFilterParams(
   query: string,
   filters: Pick<SearchFilters, 'location' | 'minRating'>,
-): Promise<Record<string, string>> {
+): Promise<{ resolved: Record<string, string>; notes: string[] }> {
   const url = buildSearchUrl(query, 1, 'relevance', {}, {});
-  const payload = await verdanzeCaptureAll<unknown>(url, {
-    apiMatches: ['FilterSortProductQuery'],
-    interact: (_page, got) =>
-      collectedJson<unknown>(got, 'FilterSortProductQuery', {
-        timeoutMs: 30000,
-        orThrow: new VerdanzeAPIError(
-          'Tokopedia did not return its search filters. Try the search again without those filters.',
-        ),
-      }),
-  });
+  const notes: string[] = [];
+  let payload: unknown;
+  try {
+    payload = await verdanzeCaptureAll<unknown>(url, {
+      apiMatches: ['FilterSortProductQuery'],
+      interact: (_page, got) =>
+        collectedJson<unknown>(got, 'FilterSortProductQuery', {
+          timeoutMs: 30000,
+          orThrow: new VerdanzeAPIError(
+            'Tokopedia did not return its search filters. Try the search again without those filters.',
+          ),
+        }),
+    });
+  } catch {
+    return {
+      resolved: {},
+      notes: ['Tokopedia search filters were unavailable, so location/rating filters were not applied.'],
+    };
+  }
   const groups = gqlEntry<TokopediaFilterSortPayload>(payload).data?.filter_sort_product?.data?.filter ?? [];
-  const resolved: Record<string, string> = {};
-
-  const findOption = (pick: (title: string, name: string) => boolean) => {
-    for (const g of groups) {
-      for (const o of g.options ?? []) {
-        if (o?.key && o?.value && pick(g.title ?? '', o.name ?? '')) return { key: o.key, value: o.value };
-        for (const c of o?.child ?? []) {
-          if (c?.key && c?.value && pick(g.title ?? '', c.name ?? '')) return { key: c.key, value: c.value };
-        }
+  interface Opt { key: string; value: string; title: string; name: string }
+  const options: Opt[] = [];
+  for (const g of groups) {
+    for (const o of g.options ?? []) {
+      if (o?.key && o?.value) options.push({ key: o.key, value: o.value, title: g.title ?? '', name: o.name ?? '' });
+      for (const c of o?.child ?? []) {
+        if (c?.key && c?.value) options.push({ key: c.key, value: c.value, title: g.title ?? '', name: c.name ?? '' });
       }
     }
-    return null;
-  };
+  }
+  const resolved: Record<string, string> = {};
 
   if (filters.location) {
-    const want = filters.location.trim().toLowerCase();
-    const hit = findOption((_t, name) => name.trim().toLowerCase() === want);
-    if (!hit) {
-      throw new ToolError(
-        `Location "${filters.location}" is not one of Tokopedia’s filter options for this search. Check the spelling as Tokopedia names it, or drop the location filter.`,
-      );
+    const exact = options.find((o) => o.name.trim().toLowerCase() === filters.location!.trim().toLowerCase());
+    const picked = exact ?? options.find((o) => o.name === fuzzyMatch(filters.location ?? '', options.map((o) => o.name)));
+    if (picked) {
+      resolved[picked.key] = picked.value;
+      if (!exact) notes.push(`Location "${filters.location}" matched Tokopedia’s "${picked.name}".`);
+    } else {
+      notes.push(`Location "${filters.location}" is not a Tokopedia filter option, so it was not applied. Available locations include: ${options.slice(0, 8).map((o) => o.name).join(', ')}.`);
     }
-    resolved[hit.key] = hit.value;
   }
   if (filters.minRating !== undefined) {
-    const hit = findOption(
-      (title, name) =>
-        /rating/i.test(title) && name.trim().startsWith(String(filters.minRating)),
+    const hit = options.find(
+      (o) => /rating/i.test(o.title) && o.name.trim().startsWith(String(filters.minRating)),
     );
     if (hit) resolved[hit.key] = hit.value;
+    else notes.push(`A ${filters.minRating}-star rating filter was not offered for this search, so it was not applied.`);
   }
-  return resolved;
+  return { resolved, notes };
 }
 
 export function registerSearchTools(): void {
@@ -156,40 +164,59 @@ export function registerSearchTools(): void {
     },
     ({ query, page, limit, sort, ...filters }) =>
       cached(['search', query, page, limit, sort, JSON.stringify(filters)], async () => {
-        const resolved =
+        const notes: string[] = [];
+        const { resolved, notes: resolveNotes } =
           filters.location || filters.minRating !== undefined
             ? await resolveFilterParams(query, filters)
-            : {};
-        const searchUrl = buildSearchUrl(query, page, sort, filters, resolved);
-        const payload = await verdanzeCaptureAll<unknown>(searchUrl, {
-          apiMatches: ['SearchProductV5Query'],
-          interact: (_page, got) =>
-            collectedJson<unknown>(got, 'SearchProductV5Query', {
-              timeoutMs: 45000,
-              orThrow: new VerdanzeAPIError(
-                'Tokopedia did not return search results for this page. Try again.',
-              ),
-            }),
-        });
-        const sp = gqlEntry<TokopediaSearchPayload>(payload).data?.searchProductV5;
-        const items: SearchResult[] = searchResultsFromTokopedia(sp?.data?.products);
-        const totalCount = sp?.header?.totalData ?? items.length;
+            : { resolved: {}, notes: [] };
+        notes.push(...resolveNotes);
+
+        const runSearch = async (q: string, f: SearchFilters, r: Record<string, string>) => {
+          const searchUrl = buildSearchUrl(q, page, sort, f, r);
+          const payload = await verdanzeCaptureAll<unknown>(searchUrl, {
+            apiMatches: ['SearchProductV5Query'],
+            interact: (_page, got) =>
+              collectedJson<unknown>(got, 'SearchProductV5Query', {
+                timeoutMs: 45000,
+                orThrow: new VerdanzeAPIError(
+                  'Tokopedia did not return search results for this page. Try again.',
+                ),
+              }),
+          });
+          const sp = gqlEntry<TokopediaSearchPayload>(payload).data?.searchProductV5;
+          return { sp, items: searchResultsFromTokopedia(sp?.data?.products) };
+        };
+
         const filtered = Object.values(filters).some((v) => v !== undefined);
+        let { sp, items } = await runSearch(query, filters, resolved);
+        let effectiveQuery = query;
+        if (items.length === 0 && filtered) {
+          notes.push('No products matched those filters; retrying without them.');
+          ({ sp, items } = await runSearch(query, {}, {}));
+        }
+        if (items.length === 0) {
+          const words = query.trim().split(/\s+/);
+          if (words.length > 1) {
+            effectiveQuery = words.slice(0, -1).join(' ');
+            notes.push(`Still no products; broadening the query to "${effectiveQuery}".`);
+            ({ sp, items } = await runSearch(effectiveQuery, {}, {}));
+          }
+        }
+        const totalCount = sp?.header?.totalData ?? items.length;
         const moreFlag = /has_more=(true|false)/.exec(sp?.header?.additionalParams ?? '')?.[1];
         const nomore = moreFlag !== undefined ? moreFlag !== 'true' : items.length === 0;
+        const noteText = notes.length ? `${notes.join('\n')}\n\n` : '';
         return {
           text: items.length
-            ? formatResultList(items, {
-                title: `🛒 Search Results for "${query}"`,
+            ? noteText +
+              formatResultList(items, {
+                title: `🛒 Search Results for "${effectiveQuery}"`,
                 page,
                 limit,
                 totalCount,
                 nomore,
               })
-            : `No products found for "${query}"` +
-              (filtered
-                ? ' with these filters. Try loosening them.'
-                : '. Try a different keyword.'),
+            : `${noteText}No products found for "${query}". Try a different keyword.`,
           data: {
             totalCount,
             page,

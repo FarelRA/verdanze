@@ -32,8 +32,6 @@ import { resolvePdpUrl } from './product.js';
 import { productArgs } from './shared.js';
 import type { CartItem, TokopediaCartPayload } from './cart/types.js';
 
-export const MAX_QUANTITY_STEP = 20;
-
 const CART_OPS = ['cart_revamp_v4', 'update_cart_v2', 'set_cartlist_checkbox_state'];
 
 function linesOf(payload: unknown): CartItem[] {
@@ -159,7 +157,7 @@ export function registerCartTools(): void {
           .min(0)
           .max(999)
           .describe(
-            `New quantity; 0 removes the line. Changes by at most ${MAX_QUANTITY_STEP} per call.`,
+            'New quantity; 0 removes the line.',
           ),
       },
       outputSchema: {
@@ -188,7 +186,30 @@ export function registerCartTools(): void {
             orThrow: new ToolError('The cart did not load. Nothing was changed.'),
           });
           const lines = linesOf(initial);
-          const item = matchCartLine(lines, { itemId, modelId });
+          let item: CartItem;
+          try {
+            item = matchCartLine(lines, { itemId, modelId });
+          } catch (e) {
+            const candidates = lines
+              .filter((l) => String(l.itemid) === itemId)
+              .map((l) => `${l.shopid}/${l.itemid}${l.modelid ? ` (model_id ${l.modelid})` : ''} "${l.name}" ×${l.quantity}`)
+              .join('; ');
+            return {
+              text:
+                `ℹ️ ${e instanceof Error ? e.message : String(e)} Nothing was changed.` +
+                (candidates ? ` Matching cart lines: ${candidates}.` : ` Cart lines: ${lines.map((l) => `${l.shopid}/${l.itemid}`).join(', ') || 'none'}.`),
+              data: {
+                itemId,
+                modelId: modelId ?? null,
+                name: '',
+                quantity,
+                appliedQuantity: 0,
+                changed: false,
+                removed: false,
+                url: `${BASE_URL}/cart`,
+              },
+            };
+          }
           const name = displayName(item);
           const reply = (appliedQuantity: number, changed: boolean, removed: boolean, text: string) => ({
             text,
@@ -206,11 +227,6 @@ export function registerCartTools(): void {
           const diff = quantity - item.quantity;
           if (quantity !== 0 && diff === 0) {
             return reply(quantity, false, false, `ℹ️ Quantity is already ${quantity}. Nothing was changed.`);
-          }
-          if (quantity !== 0 && Math.abs(diff) > MAX_QUANTITY_STEP) {
-            throw new ToolError(
-              `That changes the quantity by ${Math.abs(diff)}; the limit is ${MAX_QUANTITY_STEP} per call. Nothing was changed.`,
-            );
           }
           await waitForCartRow(page, item.name);
 

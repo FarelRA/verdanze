@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { assemblePdp, loadPdpBlocks } from '../api/pdp.js';
+import { collectedJson, gqlEntry, verdanzeCaptureAll, verdanzeUrl } from '../api/client.js';
+import { searchResultsFromTokopedia } from './search/cards.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { READ_ONLY, parseProductRef, productArgs, defineTool } from './shared.js';
@@ -26,12 +28,49 @@ export function resolvePdpUrl(args: {
   throw new ToolError('Please provide the product `url` from search_products.');
 }
 
+/**
+ * Search candidates for a product URL that would not load: derive keywords
+ * from the slug and list the closest live results so the caller can pick
+ * the right one in a follow-up call. Best-effort; empty when search fails.
+ */
+export async function searchCandidatesText(url: string): Promise<string> {
+  try {
+    const seg = new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '';
+    const keywords = seg
+      .replace(/-\d+$/g, '')
+      .replace(/-/g, ' ')
+      .trim()
+      .slice(0, 60);
+    if (!keywords) return '';
+    const payload = await verdanzeCaptureAll(
+      verdanzeUrl(`/search?st=product&q=${encodeURIComponent(keywords)}&page=1&ob=23`),
+      {
+        apiMatches: ['SearchProductV5Query'],
+        interact: (_page, got) =>
+          collectedJson<unknown>(got, 'SearchProductV5Query', { timeoutMs: 30000 }).catch(
+            () => undefined,
+          ),
+      },
+    ).catch(() => undefined);
+    const products = gqlEntry<any>(payload)?.data?.searchProductV5?.data?.products ?? [];
+    const items = searchResultsFromTokopedia(products);
+    if (!items.length) return '';
+    return (
+      `\nClosest live matches for "${keywords}":\n` +
+      items.slice(0, 3).map((r) => `- ${r.name} — ${r.url ?? ''}`).join('\n')
+    );
+  } catch {
+    return '';
+  }
+}
+
 function fetchProductByUrl(url: string) {
   return cached(['product', url], async () => {
     const blocks = await loadPdpBlocks(url);
     const data: PdpResponse = assemblePdp(blocks);
     if (!data.data?.item || !data.data?.product_price) {
-      throw new ToolError('Could not read product data. Check the URL.');
+      const candidates = await searchCandidatesText(url);
+      throw new ToolError(`Could not read product data. Check the URL.${candidates}`);
     }
     const summary = summarizeProduct(data.data);
     return { text: formatProduct(data.data, summary), data: summary };
@@ -58,19 +97,30 @@ export function registerProductTools(): void {
       annotations: READ_ONLY,
     },
     async ({ products }) => {
-      const urls = products.map((ref) => {
-        if (/^https?:\/\//i.test(ref)) return ref;
-        const parsed = parseProductRef(ref);
-        if (!parsed) {
-          throw new ToolError(`"${ref}" is not a product URL or a "shopId/itemId" pair.`);
-        }
-        throw new ToolError(
-          'Tokopedia cannot open a product by numeric ID alone. Pass the product URL from search_products for each entry.',
-        );
-      });
-      const fetched = await Promise.all(urls.map((u) => fetchProductByUrl(u)));
-      const summaries = fetched.map((f) => f.data);
-      return { text: formatComparison(summaries), data: { products: summaries } };
+      const settled = await Promise.allSettled(
+        products.map(async (ref) => {
+          if (/^https?:\/\//i.test(ref)) return fetchProductByUrl(ref);
+          const parsed = parseProductRef(ref);
+          if (!parsed) {
+            throw new ToolError(`"${ref}" is not a product URL or a "shopId/itemId" pair.`);
+          }
+          throw new ToolError(
+            'Tokopedia cannot open a product by numeric ID alone. Pass the product URL from search_products for each entry.',
+          );
+        }),
+      );
+      const summaries = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value.data] : []));
+      const skipped = settled.flatMap((s, i) =>
+        s.status === 'rejected' ? [`"${products[i]}" (${s.reason instanceof Error ? s.reason.message : String(s.reason)})`] : [],
+      );
+      if (summaries.length < 2) {
+        const first = settled.find((s) => s.status === 'rejected');
+        throw first && first.status === 'rejected'
+          ? first.reason
+          : new ToolError('Could not read at least two of the products to compare.');
+      }
+      const note = skipped.length ? `ℹ️ Skipped ${skipped.join('; ')}.\n\n` : '';
+      return { text: note + formatComparison(summaries), data: { products: summaries } };
     },
   );
 
@@ -79,7 +129,7 @@ export function registerProductTools(): void {
     {
       description:
         'Get one Tokopedia product: title, price, discount, brand, condition, category, rating, stock, specs, ' +
-        'shipping, a seller summary, and the first 400 characters of the description (the result says when truncated). ' +
+        'shipping, a seller summary, and the full description text. ' +
         'Pass the product URL from search_products. For per-variant prices, use get_product_variants.',
       inputSchema: productArgs,
       outputSchema: productShape,

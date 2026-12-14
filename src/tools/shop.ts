@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import {
-  VerdanzeAPIError,
   collectedJson,
   gqlEntry,
   verdanzeCaptureAll,
@@ -15,7 +14,7 @@ import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { formatCount } from '../utils/format.js';
 import { formatResultList, resultData, searchShape } from './search/format.js';
-import { READ_ONLY, limitArg, numericId, defineTool, rememberShopDomain, resolveShopDomain } from './shared.js';
+import { READ_ONLY, fuzzyMatch, knownShopDomains, limitArg, numericId, defineTool, rememberShopDomain, resolveShopDomain } from './shared.js';
 import { formatShop, formatShopResult } from './shop/format.js';
 import type { SearchResult } from '../api/types/search.js';
 import type { SearchUser, ShopBase } from '../api/types/shop.js';
@@ -36,6 +35,26 @@ const parseIdr = (text: string | null | undefined): number | undefined => {
 /** The shop page URL for a domain slug, or the by-id route when only an ID is known. */
 function shopPageUrl(shopId?: string, username?: string): string {
   return username ? verdanzeUrl(`/${username}`) : verdanzeUrl(`/shop/${shopId}`);
+}
+
+/** Raw AceSearchShopQuery payload for a shop search, or undefined when it never fired. */
+async function captureShopSearch(query: string): Promise<unknown> {
+  return verdanzeCaptureAll(
+    verdanzeUrl(`/search?st=shop&q=${encodeURIComponent(query)}`),
+    {
+      apiMatches: ['AceSearchShopQuery'],
+      interact: (_page, got) =>
+        collectedJson<unknown>(got, 'AceSearchShopQuery', { timeoutMs: 45000 }).catch(() => undefined),
+    },
+  ).catch(() => undefined);
+}
+
+/** Recovery text listing shops this daemon already knows, newest last. */
+function knownShopsText(): string {
+  const known = knownShopDomains();
+  return known.length
+    ? `Known shops: ${known.slice(-10).map((k) => `${k.domain} (${k.shopId})`).join(', ')}.`
+    : 'No shops are known yet — run search_products or search_shops first.';
 }
 
 /**
@@ -143,17 +162,7 @@ export function registerShopTools(): void {
     },
     ({ query, limit }) =>
       cached(['shop-search', query, limit], async () => {
-        const payload = await verdanzeCaptureAll(
-          verdanzeUrl(`/search?st=shop&q=${encodeURIComponent(query)}`),
-          {
-            apiMatches: ['AceSearchShopQuery'],
-            interact: (_page, got) =>
-              collectedJson<unknown>(got, 'AceSearchShopQuery', {
-                timeoutMs: 45000,
-                orThrow: new VerdanzeAPIError('Tokopedia did not return shop results. Try again.'),
-              }),
-          },
-        );
+        const payload = await captureShopSearch(query);
         const shopsRaw: any[] = gqlEntry<any>(payload)?.data?.aceSearchShop?.shops ?? [];
         for (const s of shopsRaw) rememberShopDomain(num(s.shop_id ?? s.old_shop_id), str(s.shop_domain) || undefined);
         const shops: SearchUser[] = shopsRaw.map((s) => ({
@@ -241,10 +250,71 @@ export function registerShopTools(): void {
         throw new ToolError('Please provide a `shopId` or a shop `username`.');
 
       return cached(['shop', shopId ?? `@${handle}`], async () => {
-        const { cacheObj, description } = await loadShop(shopId, handle ?? (shopId ? resolveShopDomain(shopId) : undefined));
-        const result = cacheObj ? shopInfoFromCache(cacheObj) : null;
+        const softNotFound = (reason: string) => ({
+          text: `ℹ️ ${reason} ${knownShopsText()}`,
+          data: {
+            shopId: shopId ?? '',
+            name: handle ?? '',
+            username: handle ?? null,
+            badges: [] as string[],
+            rating: null,
+            productCount: null,
+            followerCount: null,
+            responseRate: null,
+            responseTimeSeconds: null,
+            joinedDate: null,
+            lastActiveAgoSeconds: null,
+            vacation: false,
+            description: null,
+            url: handle ? `${BASE_URL}/${handle}` : BASE_URL,
+          },
+        });
+        let result: Record<string, any> | null = null;
+        let description: string | null = null;
+        try {
+          const loaded = await loadShop(shopId, handle ?? (shopId ? resolveShopDomain(shopId) : undefined));
+          result = loaded.cacheObj ? shopInfoFromCache(loaded.cacheObj) : null;
+          description = loaded.description;
+        } catch {
+          result = null;
+        }
+        if (!result?.shopCore?.shopID && handle) {
+          const fuzzy =
+            fuzzyMatch(handle, knownShopDomains().map((k) => k.domain)) ?? undefined;
+          if (fuzzy && fuzzy !== handle) {
+            try {
+              const loaded = await loadShop(undefined, fuzzy);
+              const retryResult = loaded.cacheObj ? shopInfoFromCache(loaded.cacheObj) : null;
+              if (retryResult?.shopCore?.shopID) {
+                result = retryResult;
+                description = loaded.description;
+                const s2 = assembleShopBase(result, description);
+                rememberShopDomain(s2.shopid, s2.account?.username);
+                return {
+                  text: `ℹ️ No shop named "${handle}" was found; showing the closest known shop "${fuzzy}".\n\n` + formatShop(s2),
+                  data: {
+                    shopId: String(s2.shopid),
+                    name: s2.name,
+                    username: s2.account?.username ?? null,
+                    badges: [s2.is_official_shop ? 'Official Store' : '', s2.is_preferred_plus_seller ? 'Power Merchant' : '', s2.is_verified ? 'Verified' : ''].filter(Boolean),
+                    rating: s2.rating_star ?? null,
+                    productCount: s2.item_count ?? null,
+                    followerCount: s2.follower_count ?? null,
+                    responseRate: s2.response_rate ?? null,
+                    responseTimeSeconds: s2.response_time ?? null,
+                    joinedDate: s2.ctime ? new Date(s2.ctime * 1000).toISOString().slice(0, 10) : null,
+                    lastActiveAgoSeconds: s2.last_active_time ? Math.max(0, Math.floor(Date.now() / 1000) - s2.last_active_time) : null,
+                    vacation: Boolean(s2.vacation),
+                    description: s2.description?.trim() ?? null,
+                    url: `${BASE_URL}/${s2.account?.username ?? `shop/${s2.shopid}`}`,
+                  },
+                };
+              }
+            } catch {}
+          }
+        }
         if (!result?.shopCore?.shopID) {
-          throw new ToolError('Could not read shop data. Check the shopId or username.');
+          return softNotFound(`Could not read shop ${handle ?? shopId} on Tokopedia (it may not exist under that name or ID).`);
         }
         const s = assembleShopBase(result, description);
         rememberShopDomain(s.shopid, s.account?.username);
@@ -304,7 +374,25 @@ export function registerShopTools(): void {
           price_low: 'Termurah',
           price_high: 'Termahal',
         };
-        const domain = resolveShopDomain(shopId);
+        let domain: string;
+        try {
+          domain = resolveShopDomain(shopId);
+        } catch {
+          // Broaden: search by the numeric ID to learn the domain, then retry.
+          const raw = (await captureShopSearch(shopId).catch(() => undefined)) as any;
+          const found: any[] = gqlEntry<any>(raw)?.data?.aceSearchShop?.shops ?? [];
+          for (const s of found) {
+            rememberShopDomain(str(s.shop_id ?? s.old_shop_id), str(s.shop_domain) || undefined);
+          }
+          try {
+            domain = resolveShopDomain(shopId);
+          } catch {
+            return {
+              text: `ℹ️ Shop ${shopId} is not known yet, so its products cannot be listed. ${knownShopsText()} Pass a shopId from search_products or search_shops.`,
+              data: { totalCount: 0, page, hasMore: false, results: [] },
+            };
+          }
+        }
         const { shopid, collected } = await verdanzeCaptureAll(shopPageUrl(undefined, domain), {
           apiMatches: ['ShopProducts'],
           interact: async (p, got) => {

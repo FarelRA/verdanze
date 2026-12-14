@@ -167,20 +167,43 @@ export function registerGetNotifications(): void {
             12000,
           ).catch(() => false);
           // The panel's first detail payload is its empty default tab; the
-          // tab the caller asked for answers with a later payload.
-          const latest = got.filter((c) => c.url.includes(DETAIL_API)).at(-1);
-          if (!latest) {
-            throw new VerdanzeAPIError('Tokopedia returned no notifications. Try again.');
-          }
-          await checkVerdanzeJson(latest.json, DETAIL_API);
-          return latest.json;
+          // tab the caller asked for answers with a later payload. Keep
+          // every payload so an empty requested tab can fall back to
+          // notifications from the other tabs instead of failing.
+          const hits = got.filter((c) => c.url.includes(DETAIL_API));
+          const latest = hits.at(-1);
+          if (latest) await checkVerdanzeJson(latest.json, DETAIL_API);
+          return {
+            latest: latest?.json ?? { data: { notifcenter_detail: { list: [] } } },
+            allJsons: hits.map((h) => h.json),
+            loaded: Boolean(latest),
+          };
         },
       });
-      const entry = gqlEntry<any>(payload);
+      const entry = gqlEntry<any>(payload.latest);
       const rawItems: any[] = entry?.data?.notifcenter_detail?.list ?? [];
       const all = rawItems.map((r) => normalizeNotification(r ?? {}));
       const filtered = all.filter((n) => matchesCategory(n, category));
-      const shown = (filtered.length ? filtered : category === 'order' ? all : filtered).slice(0, limit);
+      let crossTab = false;
+      let shown: NormalizedNotification[];
+      if (filtered.length) {
+        shown = filtered.slice(0, limit);
+      } else {
+        // Broaden: gather items from every detail payload the panel fired
+        // (both tabs) rather than answering empty.
+        const seen = new Set<string>();
+        const pooled: NormalizedNotification[] = [];
+        for (const j of payload.allJsons) {
+          const list: any[] = gqlEntry<any>(j)?.data?.notifcenter_detail?.list ?? [];
+          for (const r of list) {
+            const n = normalizeNotification(r ?? {});
+            const key = `${n.title}|${n.body}|${n.unix ?? n.dateText ?? ''}`;
+            if (!seen.has(key)) { seen.add(key); pooled.push(n); }
+          }
+        }
+        crossTab = pooled.length > 0;
+        shown = (crossTab ? pooled : all).slice(0, limit);
+      }
       const notificationData = shown.map((n) => ({
         title: n.title,
         body: n.body,
@@ -188,16 +211,22 @@ export function registerGetNotifications(): void {
         orderId: n.orderId ?? null,
         orderUrl: n.orderId ? `${BASE_URL}/order-list` : null,
       }));
+      const notes: string[] = [];
+      if (!payload.loaded) notes.push('Tokopedia returned no notification payload; the list may be empty.');
+      if (crossTab) notes.push(`No ${category} notifications; showing recent notifications from the other tabs.`);
+      const noteText = notes.length ? `${notes.map((n) => `ℹ️ ${n}`).join('\n')}\n\n` : '';
       if (shown.length === 0) {
         return {
-          text: `🔔 No ${category} notifications.`,
+          text: `${noteText}🔔 No ${category} notifications.`,
           data: { category, notifications: notificationData },
         };
       }
       return {
-        text: [`🔔 **${category.charAt(0).toUpperCase() + category.slice(1)} notifications**`, '']
-          .concat(shown.map((n, i) => formatNotification(n, i + 1)))
-          .join('\n'),
+        text:
+          noteText +
+          [`🔔 **${category.charAt(0).toUpperCase() + category.slice(1)} notifications**`, '']
+            .concat(shown.map((n, i) => formatNotification(n, i + 1)))
+            .join('\n'),
         data: { category, notifications: notificationData },
       };
     },

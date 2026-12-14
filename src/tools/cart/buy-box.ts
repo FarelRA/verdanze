@@ -6,7 +6,7 @@ import { clickForResponse, exactly, waitForButton } from '../../browser/buttons.
 import { pollUntil } from '../../browser/capture.js';
 import { CURRENCY } from '../../browser/config.js';
 import { ToolError } from '../../utils/errors.js';
-import { amount } from '../../utils/format.js';
+import { amount, formatPrice } from '../../utils/format.js';
 import { optionTiers } from '../product/summary.js';
 import { formatAdded } from './format.js';
 
@@ -76,7 +76,7 @@ function clickQtyButton(want: string): boolean {
  * every click until it shows the target; throws rather than add a
  * different quantity. Picking a variant resets it to 1.
  */
-async function setQuantity(page: Page, quantity: number): Promise<void> {
+async function setQuantity(page: Page, quantity: number): Promise<number> {
   let shown = await page.evaluate(readQtyValue);
   // Selecting a variant re-renders the buy box; the quantity input reads
   // empty/0 until the refreshed box lands.
@@ -104,11 +104,14 @@ async function setQuantity(page: Page, quantity: number): Promise<void> {
       intervalMs: 50,
     });
   }
-  if (shown !== String(quantity)) {
+  if (shown === null || Number(shown) < 1) {
     throw new ToolError(
-      `Could not set the quantity to ${quantity} (the page shows ${shown ?? 'nothing'}; stock or a purchase limit may cap it). Nothing was added.`,
+      `Could not set the quantity to ${quantity} (the page shows ${shown ?? 'nothing'}). Nothing was added.`,
     );
   }
+  // The buy box caps at stock/a purchase limit: whatever it settled on is
+  // what gets added, and the caller reports that quantity honestly.
+  return Number(shown);
 }
 
 /** The variant to add: the one asked for, or the only one a single-SKU listing has. */
@@ -189,14 +192,46 @@ export async function addToCart(productUrl: string, modelId: string | undefined,
       const item = data.data?.item;
       if (!item) throw new ToolError('Could not read product data. Nothing was added.');
 
-      const model = pickModel(item, modelId);
+      let model: PdpModel | undefined;
+      try {
+        model = pickModel(item, modelId);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/has \d+ variants|is not a variant|out of stock/.test(msg)) throw e;
+        const variantsText = (item.models ?? [])
+          .map(
+            (m) =>
+              `- ${m.name} (model_id ${m.model_id}) ${formatPrice(m.price, item.currency || CURRENCY)} ${m.has_stock === false ? '— out of stock' : '— in stock'}`,
+          )
+          .join('\n');
+        return {
+          text:
+            `ℹ️ Nothing was added: ${msg}\n` +
+            `📦 ${item.title ?? 'Item'}\n` +
+            (variantsText ? `Variants:\n${variantsText}\n` : '') +
+            `Call add_to_cart again with the exact modelId.\n🔗 ${productUrl}`,
+          data: {
+            shopId: String(item.shop_id),
+            itemId: String(item.item_id),
+            url: productUrl,
+            title: item.title ?? '',
+            variant: null,
+            quantity: 0,
+            unitPrice: null,
+            lineTotal: null,
+            currency: item.currency || CURRENCY,
+            modelId: modelId ?? null,
+            recordedModelId: null,
+          },
+        };
+      }
       const labels = model ? modelOptionLabels(item, model) : [];
       if (labels === null) {
         throw new ToolError("Could not map this variant to the page's options. Nothing was added.");
       }
 
       await selectVariantOptions(page, labels);
-      await setQuantity(page, quantity);
+      const achieved = await setQuantity(page, quantity);
 
       // One attempt only: a second click could add the item twice.
       const added = await clickForResponse(page, ADD_TO_CART, 'graphql/', 15000, 1);
@@ -209,16 +244,16 @@ export async function addToCart(productUrl: string, modelId: string | undefined,
       const sentBody = added.request().postData();
       const price = model?.price ?? data.data?.product_price?.price?.single_value;
       return {
-        text: formatAdded(data.data, model, quantity, productUrl, sentBody),
+        text: formatAdded(data.data, model, achieved, productUrl, sentBody),
         data: {
           shopId: String(item.shop_id),
           itemId: String(item.item_id),
           url: productUrl,
           title: item.title ?? '',
           variant: model?.name ?? null,
-          quantity,
+          quantity: achieved,
           unitPrice: price !== undefined ? amount(price) : null,
-          lineTotal: price !== undefined ? amount(price * quantity) : null,
+          lineTotal: price !== undefined ? amount(price * achieved) : null,
           currency: item.currency || CURRENCY,
           modelId: model ? String(model.model_id) : null,
           recordedModelId:

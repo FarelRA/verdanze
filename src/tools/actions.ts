@@ -19,7 +19,7 @@ import type { Page } from 'playwright-core';
 import type { CollectedResponse } from '../browser/capture.js';
 import { ToolError } from '../utils/errors.js';
 import { amount } from '../utils/format.js';
-import { numericId, productArgs, defineTool, resolveShopDomain } from './shared.js';
+import { fuzzyMatch, numericId, productArgs, defineTool, resolveShopDomain } from './shared.js';
 import { voucherBenefit } from './account/vouchers.js';
 import { WRITE, succeeded } from './actions/toggle.js';
 import { formatShopVouchers, shopVouchersFrom } from './actions/shop-vouchers.js';
@@ -30,6 +30,23 @@ const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
 };
+
+/**
+ * Runs in the page. Clicks the first button/link whose label contains
+ * `pattern` (case-insensitive). Label wording varies by locale and A/B
+ * treatment, so write toggles try this broader match before giving up.
+ * Top-level on purpose, same serialization rule.
+ */
+function clickButtonContaining(pattern: string): boolean {
+  const re = new RegExp(pattern, 'i');
+  const el = Array.from(document.querySelectorAll('button, [role="button"], a')).find(
+    (b) =>
+      re.test(b.getAttribute('aria-label') ?? '') || re.test((b.textContent ?? '').trim()),
+  ) as HTMLElement | undefined;
+  if (!el || (el as HTMLButtonElement).disabled) return false;
+  el.click();
+  return true;
+}
 
 function readWishlistState(got: CollectedResponse[]): boolean | undefined {
   const hits = got.filter((c) => c.url.includes('ProductWishlistQuery'));
@@ -78,7 +95,10 @@ export function registerActionTools(): void {
           }
           if (before === like) return { changed: false };
           const countBefore = got.length;
-          if (!(await clickButton(page, 'wishlist'))) {
+          const clickedLike =
+            (await clickButton(page, 'wishlist')) ||
+            (await page.evaluate(clickButtonContaining, 'wishlist|favorit|heart').catch(() => false));
+          if (!clickedLike) {
             throw new ToolError('Could not find the wishlist button. Nothing was changed.');
           }
           await page.waitForTimeout(2000);
@@ -167,7 +187,13 @@ export function registerActionTools(): void {
             .click({ timeout: 5000 })
             .then(() => true)
             .catch(() => false);
-          if (!clickedByLocator && !(await clickTextElement(page, pattern))) {
+          const clickedFollow =
+            clickedByLocator ||
+            (await clickTextElement(page, pattern).catch(() => false)) ||
+            (await page
+              .evaluate(clickButtonContaining, follow ? 'follow|ikuti' : 'mengikuti|following|ikuti')
+              .catch(() => false));
+          if (!clickedFollow) {
             throw new ToolError('Could not find the Follow button. Nothing was changed.');
           }
           await waitForCollected(got, (c) => c.length > countBefore, 12000).catch(() => false);
@@ -256,7 +282,7 @@ export function registerActionTools(): void {
         shopId: z.string(),
         code: z.string(),
         benefit: z.string(),
-        status: z.enum(['claimed', 'already_claimed', 'not_claimable', 'saved_wrong_code']),
+        status: z.enum(['claimed', 'already_claimed', 'not_claimable', 'saved_wrong_code', 'not_found']),
         savedCode: z.string().nullable(),
         url: z.string(),
       },
@@ -273,9 +299,21 @@ export function registerActionTools(): void {
           const vouchers = shopVouchersFrom(got);
           const index = vouchers.findIndex((v) => v.voucher_code === voucherCode);
           if (index < 0) {
-            throw new ToolError(
-              `Shop ${shopId} has no voucher \`${voucherCode}\` right now (see get_shop_vouchers). Nothing was claimed.`,
-            );
+            const close = fuzzyMatch(voucherCode, vouchers.map((v) => v.voucher_code));
+            return {
+              text:
+                `ℹ️ Shop ${shopId} has no voucher \`${voucherCode}\` right now. Nothing was claimed. ` +
+                `Available codes: ${vouchers.map((v) => v.voucher_code).join(', ') || 'none'}.` +
+                (close ? ` Closest match: ${close}.` : ''),
+              data: {
+                shopId,
+                code: voucherCode,
+                benefit: '',
+                status: 'not_found' as const,
+                savedCode: null,
+                url: shopUrl,
+              },
+            };
           }
           const target = vouchers[index];
           const base = {

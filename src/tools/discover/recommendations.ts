@@ -1,5 +1,4 @@
 import {
-  VerdanzeAPIError,
   collectedJson,
   gqlEntry,
   verdanzeCaptureAll,
@@ -48,10 +47,7 @@ export async function recommendations(ids: ProductIds, kind: 'similar' | 'same_s
     interact: async (page, got) => {
       const payload = await collectedJson<unknown>(got, isRecom, {
         timeoutMs: 15000,
-        orThrow: new VerdanzeAPIError(
-          'The product page did not load its recommendations. Check the IDs, or try again.',
-        ),
-      });
+      }).catch(() => undefined);
       const title = await page.evaluate(() => document.title).catch(() => undefined);
       return { widgets: pdpWidgets(payload), title };
     },
@@ -72,7 +68,7 @@ export async function recommendations(ids: ProductIds, kind: 'similar' | 'same_s
   };
   if (!items.length) {
     return {
-      text: `Tokopedia shows no ${kind === 'same_shop' ? 'products from the same shop' : 'similar products'} for this product.`,
+      text: `Tokopedia shows no ${kind === 'same_shop' ? 'products from the same shop' : 'similar products'} for this product (its recommendations may not have loaded).`,
       data,
     };
   }

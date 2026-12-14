@@ -44,16 +44,27 @@ export function registerDiscoverTools(): void {
       annotations: READ_ONLY,
     },
     async ({ query }) => {
-      const list = await cached(['suggest', query ?? ''], () =>
-        query ? autocomplete(query) : trending(),
-      );
+      const { list, note } = await cached(['suggest', query ?? ''], async () => {
+        try {
+          const got = query ? await autocomplete(query) : await trending();
+          return { list: got, note: '' };
+        } catch {
+          if (query) {
+            const fallback = await trending().catch(() => []);
+            if (fallback.length) {
+              return { list: fallback, note: `Tokopedia returned no suggestions for "${query}"; showing trending searches instead.` };
+            }
+          }
+          return { list: [] as string[], note: '' };
+        }
+      });
       const title = query
         ? `🔎 Search suggestions for "${query}"`
         : '🔥 Trending searches on Tokopedia';
       return {
         text: list.length
-          ? formatSuggestions(title, list)
-          : `No suggestions for "${query}". Try fewer or different letters.`,
+          ? (note ? `ℹ️ ${note}\n\n` : '') + formatSuggestions(title, list)
+          : `No suggestions for "${query ?? ''}". Try fewer or different letters.`,
         data: { query: query ?? null, suggestions: list },
       };
     },
@@ -91,7 +102,22 @@ export function registerDiscoverTools(): void {
           data: { parent: null, categories: nodes.map(categorySummary) },
         };
       }
-      const parent = await requireCategory(categoryId);
+      const parent = await requireCategory(categoryId).catch(async () => {
+        const top = await fetchCategoryTree().catch(() => []);
+        return {
+          invalid: true as const,
+          top,
+        };
+      });
+      if ('invalid' in parent) {
+        const top = parent.top;
+        return {
+          text:
+            `ℹ️ "${categoryId}" is not a storefront category ID. Top-level categories:\n` +
+            top.slice(0, 15).map((n) => `- ${n.display_name} (\`${n.catid}\`)`).join('\n'),
+          data: { parent: null, categories: top.map(categorySummary) },
+        };
+      }
       const parentData = { id: String(parent.catid), name: parent.display_name };
       if (!parent.children?.length) {
         return {
@@ -132,9 +158,28 @@ export function registerDiscoverTools(): void {
       annotations: READ_ONLY,
     },
     ({ categoryId, sort, limit, page }) =>
-      cached(['category', categoryId, sort, limit, page], () =>
-        browseCategory(categoryId, sort, limit, page),
-      ),
+      cached(['category', categoryId, sort, limit, page], async () => {
+        try {
+          return await browseCategory(categoryId, sort, limit, page);
+        } catch (e) {
+          if (!/is not a Tokopedia category/.test(String(e instanceof Error ? e.message : e))) throw e;
+          const top = await fetchCategoryTree().catch(() => []);
+          return {
+            text:
+              `ℹ️ "${categoryId}" is not a storefront category ID, so no products were listed. ` +
+              `Call get_categories for valid IDs — top-level includes: ` +
+              top.slice(0, 10).map((n) => `${n.display_name} (\`${n.catid}\`)`).join(', ') +
+              '.',
+            data: {
+              category: { id: categoryId, name: 'Unknown category' },
+              sort,
+              page,
+              total: 0,
+              results: [],
+            },
+          };
+        }
+      }),
   );
 
   defineTool(

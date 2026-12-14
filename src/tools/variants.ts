@@ -5,7 +5,7 @@ import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { amount, formatPrice } from '../utils/format.js';
 import { optionTiers } from './product/summary.js';
-import { resolvePdpUrl } from './product.js';
+import { resolvePdpUrl, searchCandidatesText } from './product.js';
 import { READ_ONLY, productArgs, defineTool } from './shared.js';
 import { buildVariantRows, stockLabel } from './variants/stock.js';
 import type { VariantRow } from './variants/stock.js';
@@ -141,7 +141,8 @@ export function registerVariantTools(): void {
         const data = assemblePdp(blocks);
         const item = data.data?.item;
         if (!item) {
-          throw new ToolError('Could not read product data. Check the URL.');
+          const candidates = await searchCandidatesText(url);
+          throw new ToolError(`Could not read product data. Check the URL.${candidates}`);
         }
 
         const needle = match?.trim().toLowerCase() ?? '';

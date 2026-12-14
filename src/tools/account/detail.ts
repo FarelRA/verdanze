@@ -8,7 +8,6 @@ import { waitForCollected } from '../../browser/capture.js';
 import { BASE_URL, CURRENCY } from '../../browser/config.js';
 import { formatDateTime, formatPrice } from '../../utils/format.js';
 import { amount } from '../../utils/format.js';
-import { ToolError } from '../../utils/errors.js';
 import { defineTool, ACCOUNT_READ } from '../shared.js';
 import {
   collectOrders,
@@ -163,6 +162,18 @@ export function formatOrderDetail(detail: {
   return lines.join('\n');
 }
 
+/** Index of the order matching `want`: exact first, then a unique partial-ID match. */
+function fuzzyOrderIndex(orders: ReturnType<typeof collectOrders>, want: string): number {
+  const exact = orders.findIndex((o) => o.orderId === want);
+  if (exact >= 0) return exact;
+  const w = want.trim().toLowerCase();
+  if (w.length < 4) return -1;
+  const partial = orders.findIndex(
+    (o) => o.orderId.toLowerCase().includes(w) || w.includes(o.orderId.toLowerCase()),
+  );
+  return partial;
+}
+
 export function registerGetOrderDetail(): void {
   defineTool(
     'get_order_detail',
@@ -200,27 +211,52 @@ export function registerGetOrderDetail(): void {
       const loaded = await verdanzeCaptureAll(verdanzeUrl('/order-list'), {
         apiMatches: ['graphql/'],
         until: {
-          done: (c) => collectOrders(c).some((o) => o.orderId === orderId),
+          done: (c) => fuzzyOrderIndex(collectOrders(c), orderId) >= 0,
           timeoutMs: 45000,
           scrollPx: 1200,
         },
         interact: async (p, got) => {
           const orders = collectOrders(got);
-          const idx = orders.findIndex((o) => o.orderId === orderId);
+          const idx = fuzzyOrderIndex(orders, orderId);
           if (idx < 0) {
-            throw new ToolError(
-              `Order ${orderId} was not found in your order list (see get_orders for valid IDs).`,
-            );
+            return { listOrder: null, collected: got, orders, fuzzyNote: '' };
           }
           const listOrder = orders[idx];
+          const fuzzyNote =
+            listOrder.orderId === orderId
+              ? ''
+              : `ℹ️ Matched order ${listOrder.orderId} for "${orderId}".\n\n`;
           const before = got.length;
           await p.locator('text=Lihat Detail Transaksi').nth(idx).click();
           await waitForCollected(got, (c) => c.length > before, 15000).catch(() => false);
           await p.waitForTimeout(1500);
-          return { listOrder, collected: got };
+          return { listOrder, collected: got, orders, fuzzyNote };
         },
       });
-      const { listOrder, collected } = loaded;
+      const { listOrder, collected, orders: listedOrders, fuzzyNote } = loaded;
+      if (!listOrder) {
+        return {
+          text:
+            `ℹ️ Order "${orderId}" is not in your recent order list. ` +
+            `Recent orders: ${listedOrders.slice(0, 10).map((o) => o.orderId).join(', ') || 'none'}. ` +
+            'Use get_orders for valid IDs.',
+          data: {
+            orderId,
+            orderSn: null,
+            status: 'not found',
+            currency: CURRENCY,
+            items: [],
+            subtotal: null,
+            totalPaid: null,
+            paymentChannel: null,
+            timeline: [],
+            courier: null,
+            trackingNumbers: [],
+            trackingEvents: [],
+            rated: null,
+          },
+        };
+      }
       const detailPayloads = collected
         .filter((c) => !c.url.includes('GetOrderHistory'))
         .map((c) => gqlEntry<any>(c.json));
@@ -284,7 +320,7 @@ export function registerGetOrderDetail(): void {
         rated: null as boolean | null,
       };
       return {
-        text: formatOrderDetail(detail),
+        text: fuzzyNote + formatOrderDetail(detail),
         data: {
           orderId,
           orderSn: detail.orderSn,

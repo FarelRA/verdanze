@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkoutPreviewFrom, formatCheckoutPreview } from '../../src/tools/checkout/preview.js';
-import { lineKey, linesToPreview, togglesFor } from '../../src/tools/checkout/ticks.js';
+import { lineKey, linesToPreview, linesToPreviewPartial, togglesFor } from '../../src/tools/checkout/ticks.js';
 import { cartLine, PERSONAL } from '../helpers/fixtures.js';
 
 test('linesToPreview: picks the asked-for lines and refuses anything not in the cart', () => {
@@ -192,4 +192,17 @@ test('checkoutPreviewFrom: empty payload yields an empty preview', () => {
   assert.deepEqual(p.breakdown, []);
   assert.equal(p.totalPayable, 0);
   assert.equal(p.canCheckout, false);
+});
+
+test('linesToPreviewPartial: matches what it can and reports the rest', () => {
+  const hub = cartLine({ itemid: '1', shopid: '10', modelid: '100', name: 'Hub' });
+  const { matched, skipped } = linesToPreviewPartial([hub], [
+    { shopId: '10', itemId: '1' },
+    { shopId: '99', itemId: '9', modelId: '90' },
+  ]);
+  assert.deepEqual(matched, [hub]);
+  assert.equal(skipped.length, 1);
+  assert.ok(skipped[0].ref.includes('99/9'));
+  assert.ok(skipped[0].reason.includes('not in your cart'));
+  assert.deepEqual(linesToPreviewPartial([hub], 'selected'), { matched: [], skipped: [] });
 });

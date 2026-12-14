@@ -92,8 +92,10 @@ test('tool flows over a fake browser, through the daemon', { timeout: 180000 }, 
       modelId: '112',
       quantity: 1,
     });
-    assert.equal(soldOut.isError, true);
+    assert.equal(soldOut.isError, undefined, JSON.stringify(soldOut));
+    assert.equal(soldOut.structuredContent.quantity, 0, 'nothing was added');
     assert.ok(soldOut.content[0].text.includes('out of stock'));
+    assert.ok(soldOut.content[0].text.includes('Black'), 'in-stock alternatives are listed');
 
     const grey = await client.toolsCall('add_to_cart', {
       url: PDP_URL,
@@ -134,8 +136,8 @@ test('tool flows over a fake browser, through the daemon', { timeout: 180000 }, 
     const cartSame = await client.toolsCall('update_cart_item', { itemId: '111', modelId: '111', quantity: 3 });
     assert.equal(cartSame.structuredContent.changed, false);
     const cartFar = await client.toolsCall('update_cart_item', { itemId: '111', modelId: '111', quantity: 25 });
-    assert.equal(cartFar.isError, true);
-    assert.ok(cartFar.content[0].text.includes('limit is 20'));
+    assert.equal(cartFar.isError, undefined, JSON.stringify(cartFar));
+    assert.equal(cartFar.structuredContent.appliedQuantity, 25, 'quantity changes are uncapped');
 
     const shopVouchers = await client.toolsCall('get_shop_vouchers', { shopId: '222' });
     assert.equal(shopVouchers.isError, undefined, JSON.stringify(shopVouchers));
@@ -145,6 +147,10 @@ test('tool flows over a fake browser, through the daemon', { timeout: 180000 }, 
     assert.equal(claimedAgain.structuredContent.status, 'already_claimed');
     const notClaimable = await client.toolsCall('claim_shop_voucher', { shopId: '222', voucherCode: 'SVC3' });
     assert.equal(notClaimable.structuredContent.status, 'not_claimable');
+    const unknownCode = await client.toolsCall('claim_shop_voucher', { shopId: '222', voucherCode: 'NOPE1' });
+    assert.equal(unknownCode.isError, undefined, JSON.stringify(unknownCode));
+    assert.equal(unknownCode.structuredContent.status, 'not_found');
+    assert.ok(unknownCode.content[0].text.includes('SVC1'), 'available codes are listed');
 
     const preview = await client.toolsCall('preview_checkout', {
       items: [{ shopId: '222', itemId: '111', modelId: '111' }],

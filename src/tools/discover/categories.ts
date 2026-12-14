@@ -179,10 +179,8 @@ export const fetchCategoryTree = (): Promise<CategoryNode[]> =>
       apiMatches: [],
       interact: async (page) => loadPageCache(page),
     });
-    if (!cacheObj) throw new VerdanzeAPIError('Tokopedia returned an empty category tree.');
-    const tree = buildCategoryTree(cacheObj);
-    if (!tree.length) throw new VerdanzeAPIError('Tokopedia returned an empty category tree.');
-    return tree;
+    if (!cacheObj) return [];
+    return buildCategoryTree(cacheObj);
   }, 60 * 60 * 1000);
 
 export async function requireCategory(catid: string): Promise<CategoryNode> {
